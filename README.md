@@ -21,6 +21,14 @@ Kindleの書籍を自動でスクリーンショット撮影し、PDF化する�
 - **詳細ログ機能** - 実行ログの記録と分析
 - **重複ファイル自動削除** - 自動終了時の重複ファイルをクリーンアップ
 
+### 高度な機能（Phase 2実装済み）
+- **画像品質向上** - コントラスト・シャープネス・ノイズ除去による画像最適化
+- **OCR機能** - 画像からテキストを自動抽出（日本語・英語対応）
+- **ファイル整理機能** - セッション内でファイルタイプ別に自動整理
+  - `images/` - スクリーンショット
+  - `texts/` - OCRテキストファイル
+  - `pdfs/` - PDFファイル
+
 ## 必要な環境
 
 - Python 3.x
@@ -41,15 +49,27 @@ source kindle-env/bin/activate
 ### 2. 必要なライブラリのインストール
 
 ```bash
-pip install pyautogui pillow numpy PyMuPDF
+pip install pyautogui pillow numpy PyMuPDF opencv-python scikit-image pytesseract
 ```
 
-**新機能で追加されたライブラリ:**
+**Phase 1で追加されたライブラリ:**
 - `PyMuPDF`: PDF変換機能
 - `json`: 設定ファイル管理（標準ライブラリ）
 - `logging`: ログ機能（標準ライブラリ）
 
-### 3. プログラムの実行
+**Phase 2で追加されたライブラリ:**
+- `opencv-python`: 画像処理・ノイズ除去
+- `scikit-image`: 高度な画像復元
+- `pytesseract`: OCR機能（テキスト抽出）
+
+### 3. Tesseractのインストール（OCR機能を使用する場合）
+
+```bash
+# HomebrewでTesseractと日本語データをインストール
+brew install tesseract tesseract-lang
+```
+
+### 4. プログラムの実行
 
 ```bash
 python kindle_auto_shot.py
@@ -88,6 +108,13 @@ python kindle_auto_shot.py
 
 ```
 >>> Kindleスクリーンショット自動化スクリプト <<<
+
+【機能状態】
+  📸 画像品質向上: 無効 (レベル: medium)
+  📝 OCR機能: 無効 (言語: jpn)
+  📄 PDF変換: 有効 (品質: high)
+  🧹 自動クリーンアップ: 有効
+
 【安全機能】マウスを画面左上に移動すると緊急停止します。
 
 【マウス移動・フォーカス】マウスカーソルをKindleウィンドウに移動し、フォーカスを当てます...
@@ -122,7 +149,7 @@ Kindleウィンドウをクリックしてフォーカスを当てました
   変換中: page_0001.png (1/7)
   変換中: page_0002.png (2/7)
   ...
-【PDF変換完了】/Users/kumagaiyuuki/Downloads/Kindle_Python_Shots/session_20250907_175927/Kindle_Book_session_20250907_175927.pdf に保存しました。
+【PDF変換完了】/Users/kumagaiyuuki/Downloads/Kindle_Python_Shots/session_20250907_175927/pdfs/Kindle_Book_session_20250907_175927.pdf に保存しました。
 
 処理を終了します。
 撮影した画像は /Users/kumagaiyuuki/Downloads/Kindle_Python_Shots/session_20250907_175927 に保存されています。
@@ -157,6 +184,15 @@ CLEANUP_DUPLICATE_COUNT = 5  # 削除する重複ファイル数
 AUTO_CONVERT_TO_PDF = True  # 自動でPDF変換を行う
 PDF_QUALITY = "high"  # PDF品質: "low", "medium", "high"
 
+# 画像品質向上設定（Phase 2）
+AUTO_ENHANCE_IMAGES = False  # 画像品質向上を有効にする（文字の滲み防止のため初期値は無効）
+ENHANCEMENT_LEVEL = "medium"  # 品質向上レベル: "low", "medium", "high"
+
+# OCR設定（Phase 2）
+AUTO_EXTRACT_TEXT = False  # OCR機能を有効にする（処理速度向上のため初期値は無効）
+OCR_LANGUAGE = "jpn"  # OCR言語: "jpn"=日本語, "eng"=英語
+SAVE_TEXT_FILES = True  # 抽出したテキストをファイルに保存
+
 # ディスプレイ・ウィンドウ設定
 TARGET_DISPLAY = None  # None=全画面, 0=メインディスプレイ, 1=サブディスプレイ
 TARGET_WINDOW = "Kindle"   # None=全画面, "Kindle"=Kindleウィンドウのみ
@@ -174,15 +210,19 @@ PAGE_TURN_METHOD = "keyboard"  # "keyboard"=右矢印キー, "click"=クリッ�
 - **より確実に終了させたい場合**: `DUPLICATE_THRESHOLD = 0.99` に変更
 - **サブディスプレイを使用している場合**: `TARGET_DISPLAY = 1` に変更
 - **ウィンドウ座標を手動指定する場合**: `WINDOW_REGION` を調整
+- **画像品質を向上させたい場合**: `AUTO_ENHANCE_IMAGES = True` に変更
+- **OCR機能を使用したい場合**: `AUTO_EXTRACT_TEXT = True` に変更
+- **英語のテキストを抽出したい場合**: `OCR_LANGUAGE = "eng"` に変更
 
 ## 保存先
 
 - **基本保存先**: `~/Downloads/Kindle_Python_Shots/`
 - **セッション別フォルダ**: `session_YYYYMMDD_HHMMSS/`
-- **スクリーンショット**: `page_0001.png`, `page_0002.png`, ...
-- **PDFファイル**: `Kindle_Book_session_YYYYMMDD_HHMMSS.pdf`
-- **ログファイル**: `kindle_automation_YYYYMMDD_HHMMSS.log`
-- **設定ファイル**: `kindle_config.json`
+  - **images/**: スクリーンショット（`page_0001.png`, `page_0002.png`, ...）
+  - **texts/**: OCRテキストファイル（`page_0001.txt`, `page_0002.txt`, ...）
+  - **pdfs/**: PDFファイル（`Kindle_Book_session_YYYYMMDD_HHMMSS.pdf`）
+- **ログファイル**: `kindle_automation_YYYYMMDD_HHMMSS.log` (.gitignoreで除外)
+- **設定ファイル**: `kindle_config.json` (.gitignoreで除外)
 
 ## 注意事項
 
@@ -229,6 +269,13 @@ PAGE_TURN_METHOD = "keyboard"  # "keyboard"=右矢印キー, "click"=クリッ�
 - **ログ分析**: ログファイルで実行状況を詳細に確認
 - **設定の永続化**: `kindle_config.json`で設定を保存・共有
 - **プログレス監視**: リアルタイムで進捗と残り時間を確認
+
+### Phase 2機能の活用
+
+- **画像品質向上**: 文字が滲みにくい場合に`AUTO_ENHANCE_IMAGES = True`で有効化
+- **OCR機能**: テキスト抽出が必要な場合に`AUTO_EXTRACT_TEXT = True`で有効化
+- **ファイル整理**: セッション内でファイルタイプ別に自動整理
+- **多言語対応**: 英語書籍の場合は`OCR_LANGUAGE = "eng"`に設定
 
 ## ライセンス
 
