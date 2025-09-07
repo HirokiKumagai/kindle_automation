@@ -4,26 +4,190 @@ import os
 from datetime import datetime
 from PIL import Image
 import numpy as np
+import json
+import sys
+import logging
 
-# ===== 設定項目 =====
-AUTO_DETECT_END = True  # 自動終了検知を有効にする
-MAX_PAGES = 1000  # 最大ページ数（安全装置）
-INTERVAL = 1.5   # ページめくり後の待機時間（秒）
-OUTPUT_DIR = os.path.expanduser("~/Downloads/Kindle_Python_Shots") # 保存先
-FAILSAFE = True  # マウスを画面左上に移動すると緊急停止
-DUPLICATE_THRESHOLD = 0.98  # 重複検知の閾値（98%以上同じなら終了）
+# ===== ログ設定 =====
+def setup_logging():
+    """ログ設定を初期化"""
+    # ログファイル名を生成
+    log_filename = f"kindle_automation_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
+    
+    # ログ設定
+    logging.basicConfig(
+        level=logging.INFO,
+        format='%(asctime)s - %(levelname)s - %(message)s',
+        handlers=[
+            logging.FileHandler(log_filename, encoding='utf-8'),
+            logging.StreamHandler(sys.stdout)
+        ]
+    )
+    
+    logger = logging.getLogger(__name__)
+    logger.info(f"ログファイル: {log_filename}")
+    return logger
+
+# グローバルロガー
+logger = setup_logging()
+
+# ===== プログレスバー表示クラス =====
+class ProgressBar:
+    """プログレスバーを表示するクラス"""
+    
+    def __init__(self, total, width=50):
+        self.total = total
+        self.width = width
+        self.current = 0
+        self.start_time = time.time()
+    
+    def update(self, current, message=""):
+        """プログレスバーを更新"""
+        self.current = current
+        progress = current / self.total if self.total > 0 else 0
+        
+        # プログレスバーの表示
+        filled = int(self.width * progress)
+        bar = "█" * filled + "░" * (self.width - filled)
+        
+        # 経過時間と推定残り時間を計算
+        elapsed_time = time.time() - self.start_time
+        if current > 0:
+            estimated_total_time = elapsed_time * self.total / current
+            remaining_time = estimated_total_time - elapsed_time
+            time_str = f"残り時間: {remaining_time:.1f}分"
+        else:
+            time_str = "残り時間: 計算中..."
+        
+        # 進捗率
+        percentage = progress * 100
+        
+        # 表示
+        print(f"\r進捗: [{bar}] {percentage:.1f}% ({current}/{self.total}) - {time_str} - {message}", end="", flush=True)
+        
+        if current >= self.total:
+            print()  # 最後に改行
+    
+    def finish(self, message="完了"):
+        """プログレスバーを完了状態にする"""
+        elapsed_time = time.time() - self.start_time
+        print(f"\n{message} - 総時間: {elapsed_time:.1f}秒")
+
+# ===== 設定ファイル管理クラス =====
+class ConfigManager:
+    """設定ファイルの管理を行うクラス"""
+    
+    def __init__(self, config_file="kindle_config.json"):
+        self.config_file = config_file
+        self.config = self.load_config()
+    
+    def get_default_config(self):
+        """デフォルト設定を取得"""
+        return {
+            "auto_detect_end": True,
+            "max_pages": 1000,
+            "interval": 1.5,
+            "output_dir": "~/Downloads/Kindle_Python_Shots",
+            "failsafe": True,
+            "duplicate_threshold": 0.98,
+            "auto_cleanup_duplicates": True,
+            "cleanup_duplicate_count": 5,
+            "auto_convert_to_pdf": True,
+            "pdf_quality": "high",
+            "auto_enhance_images": False,
+            "enhancement_level": "medium",
+            "auto_extract_text": False,
+            "ocr_language": "jpn",
+            "save_text_files": True,
+            "target_display": None,
+            "target_window": "Kindle",
+            "window_region": [1920, 37, 1512, 945],
+            "auto_focus_kindle": True,
+            "auto_move_mouse": True,
+            "page_turn_method": "keyboard"
+        }
+    
+    def load_config(self):
+        """設定ファイルを読み込み"""
+        try:
+            if os.path.exists(self.config_file):
+                with open(self.config_file, 'r', encoding='utf-8') as f:
+                    config = json.load(f)
+                print(f"設定ファイルを読み込みました: {self.config_file}")
+                return config
+            else:
+                print("設定ファイルが見つかりません。デフォルト設定を使用します。")
+                return self.get_default_config()
+        except Exception as e:
+            print(f"設定ファイル読み込みエラー: {e}")
+            print("デフォルト設定を使用します。")
+            return self.get_default_config()
+    
+    def save_config(self):
+        """設定をファイルに保存"""
+        try:
+            with open(self.config_file, 'w', encoding='utf-8') as f:
+                json.dump(self.config, f, indent=2, ensure_ascii=False)
+            print(f"設定を保存しました: {self.config_file}")
+            return True
+        except Exception as e:
+            print(f"設定保存エラー: {e}")
+            return False
+    
+    def get(self, key, default=None):
+        """設定値を取得"""
+        return self.config.get(key, default)
+    
+    def set(self, key, value):
+        """設定値を設定"""
+        self.config[key] = value
+    
+    def update_config(self, new_config):
+        """設定を一括更新"""
+        self.config.update(new_config)
+    
+    def reset_to_default(self):
+        """デフォルト設定にリセット"""
+        self.config = self.get_default_config()
+        print("設定をデフォルトにリセットしました。")
+
+# グローバル設定マネージャー
+config_manager = ConfigManager()
+
+# ===== 設定項目（設定ファイルから読み込み） =====
+AUTO_DETECT_END = config_manager.get("auto_detect_end", True)
+MAX_PAGES = config_manager.get("max_pages", 1000)
+INTERVAL = config_manager.get("interval", 1.5)
+OUTPUT_DIR = os.path.expanduser(config_manager.get("output_dir", "~/Downloads/Kindle_Python_Shots"))
+FAILSAFE = config_manager.get("failsafe", True)
+DUPLICATE_THRESHOLD = config_manager.get("duplicate_threshold", 0.98)
 
 # クリーンアップ設定
-AUTO_CLEANUP_DUPLICATES = True  # 重複ファイルを自動削除
-CLEANUP_DUPLICATE_COUNT = 5  # 削除する重複ファイル数（最後のN枚を削除）
+AUTO_CLEANUP_DUPLICATES = config_manager.get("auto_cleanup_duplicates", True)
+CLEANUP_DUPLICATE_COUNT = config_manager.get("cleanup_duplicate_count", 5)
+
+# PDF変換設定
+AUTO_CONVERT_TO_PDF = config_manager.get("auto_convert_to_pdf", True)
+PDF_QUALITY = config_manager.get("pdf_quality", "high")
+
+# 画像品質向上設定
+AUTO_ENHANCE_IMAGES = config_manager.get("auto_enhance_images", True)
+ENHANCEMENT_LEVEL = config_manager.get("enhancement_level", "medium")  # "low", "medium", "high"
+
+# OCR設定
+AUTO_EXTRACT_TEXT = config_manager.get("auto_extract_text", False)
+OCR_LANGUAGE = config_manager.get("ocr_language", "jpn")  # "jpn"=日本語, "eng"=英語
+SAVE_TEXT_FILES = config_manager.get("save_text_files", True)
 
 # ディスプレイ・ウィンドウ設定
-TARGET_DISPLAY = None  # None=全画面, 0=メインディスプレイ, 1=サブディスプレイ
-TARGET_WINDOW = "Kindle"   # None=全画面, "Kindle"=Kindleウィンドウのみ
-WINDOW_REGION = (1920, 37, 1512, 945)   # 手動で座標指定する場合 (x, y, width, height)
-AUTO_FOCUS_KINDLE = True  # Kindleウィンドウを自動で最前面に移動
-AUTO_MOVE_MOUSE = True  # マウスカーソルをKindleウィンドウに移動
-PAGE_TURN_METHOD = "keyboard"  # "keyboard"=キーボード, "click"=クリック
+TARGET_DISPLAY = config_manager.get("target_display", None)
+TARGET_WINDOW = config_manager.get("target_window", "Kindle")
+WINDOW_REGION = tuple(config_manager.get("window_region", [1920, 37, 1512, 945]))
+
+# 自動化設定
+AUTO_FOCUS_KINDLE = config_manager.get("auto_focus_kindle", True)
+AUTO_MOVE_MOUSE = config_manager.get("auto_move_mouse", True)
+PAGE_TURN_METHOD = config_manager.get("page_turn_method", "keyboard")
 # ===================
 
 def calculate_image_similarity(img1, img2):
@@ -62,8 +226,9 @@ def cleanup_duplicate_files(session_dir, duplicate_count):
             print("クリーンアップ機能が無効になっています。")
             return
         
-        # セッションディレクトリ内の画像ファイルを取得
-        image_files = [f for f in os.listdir(session_dir) if f.endswith('.png')]
+        # imagesフォルダ内の画像ファイルを取得
+        images_dir = os.path.join(session_dir, "images")
+        image_files = [f for f in os.listdir(images_dir) if f.endswith('.png')]
         image_files.sort()  # ファイル名順でソート
         
         if len(image_files) <= duplicate_count:
@@ -76,7 +241,7 @@ def cleanup_duplicate_files(session_dir, duplicate_count):
         
         print(f"\n【クリーンアップ】重複ファイルを削除します...")
         for file_name in files_to_delete:
-            file_path = os.path.join(session_dir, file_name)
+            file_path = os.path.join(images_dir, file_name)
             try:
                 os.remove(file_path)
                 print(f"  削除: {file_name}")
@@ -89,6 +254,210 @@ def cleanup_duplicate_files(session_dir, duplicate_count):
         
     except Exception as e:
         print(f"クリーンアップエラー: {e}")
+
+def convert_to_pdf(session_dir, book_title="Kindle_Book"):
+    """
+    スクリーンショットをPDFに変換する関数
+    """
+    try:
+        if not AUTO_CONVERT_TO_PDF:
+            print("PDF変換機能が無効になっています。")
+            return None
+        
+        import fitz  # PyMuPDF
+        
+        # imagesフォルダ内の画像ファイルを取得
+        images_dir = os.path.join(session_dir, "images")
+        image_files = [f for f in os.listdir(images_dir) if f.endswith('.png')]
+        image_files.sort()  # ファイル名順でソート
+        
+        if not image_files:
+            print("PDF変換エラー: 画像ファイルが見つかりません。")
+            return None
+        
+        print(f"\n【PDF変換】{len(image_files)}個の画像をPDFに変換します...")
+        
+        # PDF作成
+        pdf = fitz.open()
+        
+        for i, img_file in enumerate(image_files, 1):
+            img_path = os.path.join(images_dir, img_file)
+            
+            try:
+                # 画像を開く
+                img = Image.open(img_path)
+                
+                # PDF品質に応じて画像サイズを調整
+                if PDF_QUALITY == "low":
+                    img = img.resize((img.width // 2, img.height // 2), Image.Resampling.LANCZOS)
+                elif PDF_QUALITY == "medium":
+                    img = img.resize((int(img.width * 0.75), int(img.height * 0.75)), Image.Resampling.LANCZOS)
+                # "high"の場合は元のサイズを維持
+                
+                # PDFページを作成
+                pdf_page = pdf.new_page(width=img.width, height=img.height)
+                
+                # 画像をPDFページに挿入
+                pdf_page.insert_image(fitz.Rect(0, 0, img.width, img.height), filename=img_path)
+                
+                print(f"  変換中: {img_file} ({i}/{len(image_files)})")
+                
+            except Exception as e:
+                print(f"  変換エラー {img_file}: {e}")
+                continue
+        
+        # PDF保存（pdfsフォルダに）
+        pdfs_dir = os.path.join(session_dir, "pdfs")
+        pdf_path = os.path.join(pdfs_dir, f"{book_title}.pdf")
+        pdf.save(pdf_path)
+        pdf.close()
+        
+        print(f"【PDF変換完了】{pdf_path} に保存しました。")
+        print(f"変換されたページ数: {len(pdf)}ページ")
+        
+        return pdf_path
+        
+    except ImportError:
+        print("PDF変換エラー: PyMuPDFがインストールされていません。")
+        print("インストール方法: pip install PyMuPDF")
+        return None
+    except Exception as e:
+        print(f"PDF変換エラー: {e}")
+        return None
+
+def enhance_image(image, level="medium"):
+    """
+    画像の品質を向上させる関数
+    """
+    try:
+        if not AUTO_ENHANCE_IMAGES:
+            return image
+        
+        from PIL import ImageEnhance, ImageFilter
+        import cv2
+        import numpy as np
+        
+        # PIL画像をOpenCV形式に変換
+        img_array = np.array(image)
+        
+        # レベルに応じた処理
+        if level == "low":
+            # 軽微な調整
+            # コントラスト調整
+            enhancer = ImageEnhance.Contrast(image)
+            image = enhancer.enhance(1.1)
+            
+            # シャープネス調整
+            enhancer = ImageEnhance.Sharpness(image)
+            image = enhancer.enhance(1.05)
+            
+        elif level == "medium":
+            # 中程度の調整
+            # コントラスト調整
+            enhancer = ImageEnhance.Contrast(image)
+            image = enhancer.enhance(1.2)
+            
+            # シャープネス調整
+            enhancer = ImageEnhance.Sharpness(image)
+            image = enhancer.enhance(1.1)
+            
+            # ノイズ除去（軽微）
+            image = image.filter(ImageFilter.MedianFilter(size=3))
+            
+        elif level == "high":
+            # 高品質調整
+            # コントラスト調整
+            enhancer = ImageEnhance.Contrast(image)
+            image = enhancer.enhance(1.3)
+            
+            # シャープネス調整
+            enhancer = ImageEnhance.Sharpness(image)
+            image = enhancer.enhance(1.2)
+            
+            # ノイズ除去
+            image = image.filter(ImageFilter.MedianFilter(size=3))
+            
+            # OpenCVを使用した追加処理
+            img_array = np.array(image)
+            
+            # ガウシアンブラーでノイズ除去
+            img_array = cv2.GaussianBlur(img_array, (3, 3), 0)
+            
+            # アンシャープマスクでシャープネス向上
+            gaussian = cv2.GaussianBlur(img_array, (0, 0), 2.0)
+            img_array = cv2.addWeighted(img_array, 1.5, gaussian, -0.5, 0)
+            
+            # コントラスト調整（CLAHE）
+            if len(img_array.shape) == 3:
+                lab = cv2.cvtColor(img_array, cv2.COLOR_RGB2LAB)
+                clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+                lab[:, :, 0] = clahe.apply(lab[:, :, 0])
+                img_array = cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)
+            
+            # OpenCV配列をPIL画像に変換
+            image = Image.fromarray(img_array)
+        
+        logger.info(f"画像品質向上完了: レベル={level}")
+        return image
+        
+    except ImportError as e:
+        logger.warning(f"画像品質向上ライブラリが不足: {e}")
+        return image
+    except Exception as e:
+        logger.error(f"画像品質向上エラー: {e}")
+        return image
+
+def extract_text_from_image(image, language="jpn"):
+    """
+    画像からテキストを抽出する関数（OCR）
+    """
+    try:
+        if not AUTO_EXTRACT_TEXT:
+            return ""
+        
+        import pytesseract
+        
+        # 画像をOCR用に最適化
+        # グレースケール変換
+        if image.mode != 'L':
+            image = image.convert('L')
+        
+        # テキスト抽出
+        text = pytesseract.image_to_string(image, lang=language)
+        
+        # テキストのクリーニング
+        text = text.strip()
+        
+        logger.info(f"OCR完了: {len(text)}文字を抽出")
+        return text
+        
+    except ImportError:
+        logger.warning("OCRライブラリ（pytesseract）がインストールされていません。")
+        return ""
+    except Exception as e:
+        logger.error(f"OCRエラー: {e}")
+        return ""
+
+def save_text_to_file(session_dir, page_num, text):
+    """
+    抽出したテキストをファイルに保存する関数
+    """
+    try:
+        if not SAVE_TEXT_FILES or not text.strip():
+            return
+        
+        # テキストファイル名を生成
+        text_filename = f"page_{page_num:04d}.txt"
+        text_filepath = os.path.join(session_dir, text_filename)
+        
+        # テキストを保存
+        with open(text_filepath, 'w', encoding='utf-8') as f:
+            f.write(text)
+        
+        logger.info(f"テキスト保存完了: {text_filename}")
+        
+    except Exception as e:
+        logger.error(f"テキスト保存エラー: {e}")
 
 def get_display_info():
     """
@@ -267,12 +636,20 @@ def main():
     """
     Kindleのスクリーンショットを自動で撮影するメイン関数
     """
+    logger.info("Kindleスクリーンショット自動化スクリプトを開始")
     print(">>> Kindleスクリーンショット自動化スクリプト <<<")
+    
+    # 新機能の状態を表示
+    print("\n【機能状態】")
+    print(f"  📸 画像品質向上: {'有効' if AUTO_ENHANCE_IMAGES else '無効'} (レベル: {ENHANCEMENT_LEVEL})")
+    print(f"  📝 OCR機能: {'有効' if AUTO_EXTRACT_TEXT else '無効'} (言語: {OCR_LANGUAGE})")
+    print(f"  📄 PDF変換: {'有効' if AUTO_CONVERT_TO_PDF else '無効'} (品質: {PDF_QUALITY})")
+    print(f"  🧹 自動クリーンアップ: {'有効' if AUTO_CLEANUP_DUPLICATES else '無効'}")
     
     # PyAutoGUIの設定
     pyautogui.FAILSAFE = FAILSAFE
     if FAILSAFE:
-        print("【安全機能】マウスを画面左上に移動すると緊急停止します。")
+        print("\n【安全機能】マウスを画面左上に移動すると緊急停止します。")
 
     # ディスプレイ・ウィンドウ情報を表示
     get_display_info()
@@ -285,7 +662,24 @@ def main():
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     session_dir = os.path.join(OUTPUT_DIR, f"session_{timestamp}")
     os.makedirs(session_dir, exist_ok=True)
-    print(f"画像を {session_dir} に保存します。")
+    
+    # サブフォルダを作成
+    images_dir = os.path.join(session_dir, "images")
+    texts_dir = os.path.join(session_dir, "texts")
+    pdfs_dir = os.path.join(session_dir, "pdfs")
+    
+    os.makedirs(images_dir, exist_ok=True)
+    os.makedirs(texts_dir, exist_ok=True)
+    os.makedirs(pdfs_dir, exist_ok=True)
+    
+    logger.info(f"セッションディレクトリを作成: {session_dir}")
+    logger.info(f"  - 画像フォルダ: {images_dir}")
+    logger.info(f"  - テキストフォルダ: {texts_dir}")
+    logger.info(f"  - PDFフォルダ: {pdfs_dir}")
+    print(f"ファイルを {session_dir} に整理して保存します。")
+    print(f"  📸 画像: images/ フォルダ")
+    print(f"  📝 テキスト: texts/ フォルダ")
+    print(f"  📄 PDF: pdfs/ フォルダ")
 
     # Kindleウィンドウを自動で最前面に移動
     if AUTO_FOCUS_KINDLE and TARGET_WINDOW == "Kindle":
@@ -316,7 +710,10 @@ def main():
     # 変数を初期化
     duplicate_count = 0
     max_duplicates = 5  # 連続で同じページが5回続いたら終了
-
+    
+    # プログレスバーを初期化（最大ページ数で初期化）
+    progress_bar = ProgressBar(MAX_PAGES, width=40)
+    
     try:
         # 撮影領域を使用
         kindle_region = target_region
@@ -324,26 +721,45 @@ def main():
         previous_screenshot = None
 
         for i in range(1, MAX_PAGES + 1):
-            # ゼロ埋めしたファイルパスを生成
-            file_path = os.path.join(session_dir, f"page_{i:04d}.png")
+            # ゼロ埋めしたファイルパスを生成（imagesフォルダに保存）
+            file_path = os.path.join(images_dir, f"page_{i:04d}.png")
 
             # スクリーンショット撮影
             screenshot = pyautogui.screenshot(region=kindle_region)
+            
+            # 画像品質向上を適用
+            if AUTO_ENHANCE_IMAGES:
+                screenshot = enhance_image(screenshot, ENHANCEMENT_LEVEL)
+            
             screenshot.save(file_path)
-            print(f"ページ {i} を撮影しました: {os.path.basename(file_path)}")
+            logger.info(f"ページ {i} を撮影: {os.path.basename(file_path)}")
+            
+            # OCRでテキスト抽出
+            if AUTO_EXTRACT_TEXT:
+                extracted_text = extract_text_from_image(screenshot, OCR_LANGUAGE)
+                if extracted_text:
+                    save_text_to_file(texts_dir, i, extracted_text)
+                    print(f"  OCR: {len(extracted_text)}文字を抽出")
+            
+            # プログレスバーを更新
+            progress_bar.update(i, f"ページ {i} 撮影完了")
 
             # 自動終了検知が有効な場合
             if AUTO_DETECT_END and previous_screenshot is not None:
                 similarity = calculate_image_similarity(previous_screenshot, screenshot)
+                logger.info(f"ページ {i} 類似度: {similarity:.3f}")
                 print(f"  類似度: {similarity:.3f}")
                 
                 if similarity >= DUPLICATE_THRESHOLD:
                     duplicate_count += 1
+                    logger.warning(f"重複検知: {duplicate_count}/{max_duplicates}")
                     print(f"  重複検知: {duplicate_count}/{max_duplicates}")
                     
                     if duplicate_count >= max_duplicates:
+                        logger.info(f"自動終了: 同じページが{max_duplicates}回続いたため、処理を終了")
                         print(f"\n【自動終了】同じページが{max_duplicates}回続いたため、処理を終了します。")
                         print(f"最終ページ: {i}")
+                        progress_bar.finish(f"自動終了 - 撮影ページ数: {i}")
                         break
                 else:
                     duplicate_count = 0  # リセット
@@ -352,25 +768,47 @@ def main():
 
             # 最後のページでない場合のみページをめくる
             if i < MAX_PAGES:
+                logger.info(f"ページ {i} から {i+1} に送り中...")
                 print(f"  ページ送り中...")
                 if turn_page():
                     # ページが切り替わるまで待機
                     time.sleep(INTERVAL)
+                    logger.info(f"ページ送り完了、{INTERVAL}秒待機")
                     print(f"  待機完了")
                 else:
+                    logger.error(f"ページ送りに失敗")
                     print(f"  ページ送りに失敗しました")
+        
+        # ループが正常に完了した場合
+        if i == MAX_PAGES:
+            progress_bar.finish(f"最大ページ数到達 - 撮影ページ数: {MAX_PAGES}")
 
     except KeyboardInterrupt:
+        logger.warning("ユーザーによって処理が中断されました")
         print("\nユーザーによって処理が中断されました。")
     except pyautogui.FailSafeException:
+        logger.warning("緊急停止: マウスが画面左上に移動されたため、処理を停止")
         print("\n【緊急停止】マウスが画面左上に移動されたため、処理を停止しました。")
     except Exception as e:
+        logger.error(f"エラーが発生: {e}")
         print(f"\nエラーが発生しました: {e}")
     finally:
         # 重複ファイルのクリーンアップ
         if AUTO_CLEANUP_DUPLICATES and duplicate_count >= max_duplicates:
             cleanup_duplicate_files(session_dir, CLEANUP_DUPLICATE_COUNT)
         
+        # PDF変換
+        if AUTO_CONVERT_TO_PDF:
+            logger.info("PDF変換を開始")
+            # セッション名から書籍タイトルを生成
+            session_name = os.path.basename(session_dir)
+            book_title = f"Kindle_Book_{session_name}"
+            pdf_path = convert_to_pdf(session_dir, book_title)
+            if pdf_path:
+                logger.info(f"PDF変換完了: {pdf_path}")
+                print(f"PDFファイル: {pdf_path}")
+        
+        logger.info("処理を終了")
         print(f"\n処理を終了します。")
         print(f"撮影した画像は {session_dir} に保存されています。")
 
