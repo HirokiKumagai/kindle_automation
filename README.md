@@ -4,6 +4,7 @@ Kindleの書籍を自動でスクリーンショット撮影し、PDF化する�
 
 ## 機能
 
+### 基本機能
 - **Kindleアプリの自動スクリーンショット撮影** - 指定したウィンドウ領域のみを撮影
 - **ページの自動めくり** - 右矢印キーまたはクリックで自動ページ送り
 - **自動終了検知** - 同じページが続いた場合に自動で終了
@@ -12,6 +13,13 @@ Kindleの書籍を自動でスクリーンショット撮影し、PDF化する�
 - **マウスカーソル自動移動** - Kindleウィンドウに自動でフォーカス
 - **タイムスタンプ付きセッション管理** - 実行日時別にフォルダを自動作成
 - **安全な緊急停止機能（FAILSAFE）** - マウスを画面左上に移動で緊急停止
+
+### 新機能（Phase 1実装済み）
+- **自動PDF変換** - スクリーンショット撮影後に自動でPDF化
+- **設定ファイル管理** - JSON設定ファイルによる設定の永続化
+- **プログレスバー表示** - リアルタイム進捗と残り時間の表示
+- **詳細ログ機能** - 実行ログの記録と分析
+- **重複ファイル自動削除** - 自動終了時の重複ファイルをクリーンアップ
 
 ## 必要な環境
 
@@ -33,8 +41,13 @@ source kindle-env/bin/activate
 ### 2. 必要なライブラリのインストール
 
 ```bash
-pip install pyautogui pillow numpy
+pip install pyautogui pillow numpy PyMuPDF
 ```
+
+**新機能で追加されたライブラリ:**
+- `PyMuPDF`: PDF変換機能
+- `json`: 設定ファイル管理（標準ライブラリ）
+- `logging`: ログ機能（標準ライブラリ）
 
 ### 3. プログラムの実行
 
@@ -86,13 +99,33 @@ Kindleウィンドウをクリックしてフォーカスを当てました
 2...
 1...
 開始！
-ページ 1 を撮影しました: page_0001.png
-  ページ送り: 右矢印キー
-ページ 2 を撮影しました: page_0002.png
-  類似度: 0.866
-...
+
+進捗: [████████████████████████████████████████] 1.2% (12/1000) - 残り時間: 1849.1分 - ページ 12 撮影完了
+  類似度: 1.000
+  重複検知: 5/5
+
 【自動終了】同じページが5回続いたため、処理を終了します。
-最終ページ: 119
+最終ページ: 12
+
+自動終了 - 撮影ページ数: 12 - 総時間: 22.5秒
+
+【クリーンアップ】重複ファイルを削除します...
+  削除: page_0008.png
+  削除: page_0009.png
+  削除: page_0010.png
+  削除: page_0011.png
+  削除: page_0012.png
+【クリーンアップ完了】5個の重複ファイルを削除しました。
+残りファイル数: 7個
+
+【PDF変換】7個の画像をPDFに変換します...
+  変換中: page_0001.png (1/7)
+  変換中: page_0002.png (2/7)
+  ...
+【PDF変換完了】/Users/kumagaiyuuki/Downloads/Kindle_Python_Shots/session_20250907_175927/Kindle_Book_session_20250907_175927.pdf に保存しました。
+
+処理を終了します。
+撮影した画像は /Users/kumagaiyuuki/Downloads/Kindle_Python_Shots/session_20250907_175927 に保存されています。
 ```
 
 ### 緊急停止
@@ -102,21 +135,32 @@ Kindleウィンドウをクリックしてフォーカスを当てました
 
 ## 設定項目
 
-`kindle_auto_shot.py`の設定項目を編集して動作をカスタマイズできます：
+### 設定ファイル管理
+プログラムは`kindle_config.json`ファイルで設定を管理します。初回実行時に自動で作成され、以降はこのファイルから設定を読み込みます。
+
+### 主要設定項目
 
 ```python
 # 基本設定
 AUTO_DETECT_END = True  # 自動終了検知を有効にする
 MAX_PAGES = 1000  # 最大ページ数（安全装置）
 INTERVAL = 1.5   # ページめくり後の待機時間（秒）
-OUTPUT_DIR = os.path.expanduser("~/Downloads/Kindle_Python_Shots") # 保存先
+OUTPUT_DIR = "~/Downloads/Kindle_Python_Shots" # 保存先
 FAILSAFE = True  # マウスを画面左上に移動すると緊急停止
 DUPLICATE_THRESHOLD = 0.98  # 重複検知の閾値（98%以上同じなら終了）
+
+# クリーンアップ設定
+AUTO_CLEANUP_DUPLICATES = True  # 重複ファイルを自動削除
+CLEANUP_DUPLICATE_COUNT = 5  # 削除する重複ファイル数
+
+# PDF変換設定
+AUTO_CONVERT_TO_PDF = True  # 自動でPDF変換を行う
+PDF_QUALITY = "high"  # PDF品質: "low", "medium", "high"
 
 # ディスプレイ・ウィンドウ設定
 TARGET_DISPLAY = None  # None=全画面, 0=メインディスプレイ, 1=サブディスプレイ
 TARGET_WINDOW = "Kindle"   # None=全画面, "Kindle"=Kindleウィンドウのみ
-WINDOW_REGION = (1920, 37, 1512, 945)   # 手動で座標指定する場合 (x, y, width, height)
+WINDOW_REGION = [1920, 37, 1512, 945]   # 手動で座標指定する場合 [x, y, width, height]
 
 # 自動化設定
 AUTO_FOCUS_KINDLE = True  # Kindleアプリを自動で最前面に移動
@@ -135,7 +179,10 @@ PAGE_TURN_METHOD = "keyboard"  # "keyboard"=右矢印キー, "click"=クリッ�
 
 - **基本保存先**: `~/Downloads/Kindle_Python_Shots/`
 - **セッション別フォルダ**: `session_YYYYMMDD_HHMMSS/`
-- **ファイル名**: `page_0001.png`, `page_0002.png`, ...
+- **スクリーンショット**: `page_0001.png`, `page_0002.png`, ...
+- **PDFファイル**: `Kindle_Book_session_YYYYMMDD_HHMMSS.pdf`
+- **ログファイル**: `kindle_automation_YYYYMMDD_HHMMSS.log`
+- **設定ファイル**: `kindle_config.json`
 
 ## 注意事項
 
@@ -175,6 +222,13 @@ PAGE_TURN_METHOD = "keyboard"  # "keyboard"=右矢印キー, "click"=クリッ�
 - **高速化**: `INTERVAL = 1.0`に設定
 - **安定性重視**: `INTERVAL = 2.0`に設定
 - **確実な終了**: `DUPLICATE_THRESHOLD = 0.99`に設定
+
+### 新機能の活用
+
+- **PDF品質調整**: `PDF_QUALITY`を"low"に設定してファイルサイズを削減
+- **ログ分析**: ログファイルで実行状況を詳細に確認
+- **設定の永続化**: `kindle_config.json`で設定を保存・共有
+- **プログレス監視**: リアルタイムで進捗と残り時間を確認
 
 ## ライセンス
 
