@@ -13,6 +13,10 @@ OUTPUT_DIR = os.path.expanduser("~/Downloads/Kindle_Python_Shots") # 保存先
 FAILSAFE = True  # マウスを画面左上に移動すると緊急停止
 DUPLICATE_THRESHOLD = 0.98  # 重複検知の閾値（98%以上同じなら終了）
 
+# クリーンアップ設定
+AUTO_CLEANUP_DUPLICATES = True  # 重複ファイルを自動削除
+CLEANUP_DUPLICATE_COUNT = 5  # 削除する重複ファイル数（最後のN枚を削除）
+
 # ディスプレイ・ウィンドウ設定
 TARGET_DISPLAY = None  # None=全画面, 0=メインディスプレイ, 1=サブディスプレイ
 TARGET_WINDOW = "Kindle"   # None=全画面, "Kindle"=Kindleウィンドウのみ
@@ -48,6 +52,43 @@ def calculate_image_similarity(img1, img2):
     except Exception as e:
         print(f"画像比較エラー: {e}")
         return 0.0
+
+def cleanup_duplicate_files(session_dir, duplicate_count):
+    """
+    重複ファイルを削除する関数
+    """
+    try:
+        if not AUTO_CLEANUP_DUPLICATES:
+            print("クリーンアップ機能が無効になっています。")
+            return
+        
+        # セッションディレクトリ内の画像ファイルを取得
+        image_files = [f for f in os.listdir(session_dir) if f.endswith('.png')]
+        image_files.sort()  # ファイル名順でソート
+        
+        if len(image_files) <= duplicate_count:
+            print(f"警告: 削除対象のファイル数({len(image_files)})が削除予定数({duplicate_count})以下です。")
+            return
+        
+        # 最後のN枚を削除
+        files_to_delete = image_files[-duplicate_count:]
+        deleted_count = 0
+        
+        print(f"\n【クリーンアップ】重複ファイルを削除します...")
+        for file_name in files_to_delete:
+            file_path = os.path.join(session_dir, file_name)
+            try:
+                os.remove(file_path)
+                print(f"  削除: {file_name}")
+                deleted_count += 1
+            except Exception as e:
+                print(f"  削除エラー {file_name}: {e}")
+        
+        print(f"【クリーンアップ完了】{deleted_count}個の重複ファイルを削除しました。")
+        print(f"残りファイル数: {len(image_files) - deleted_count}個")
+        
+    except Exception as e:
+        print(f"クリーンアップエラー: {e}")
 
 def get_display_info():
     """
@@ -272,13 +313,15 @@ def main():
         time.sleep(1)
     print("開始！")
 
+    # 変数を初期化
+    duplicate_count = 0
+    max_duplicates = 5  # 連続で同じページが5回続いたら終了
+
     try:
         # 撮影領域を使用
         kindle_region = target_region
 
         previous_screenshot = None
-        duplicate_count = 0
-        max_duplicates = 5  # 連続で同じページが5回続いたら終了
 
         for i in range(1, MAX_PAGES + 1):
             # ゼロ埋めしたファイルパスを生成
@@ -324,6 +367,10 @@ def main():
     except Exception as e:
         print(f"\nエラーが発生しました: {e}")
     finally:
+        # 重複ファイルのクリーンアップ
+        if AUTO_CLEANUP_DUPLICATES and duplicate_count >= max_duplicates:
+            cleanup_duplicate_files(session_dir, CLEANUP_DUPLICATE_COUNT)
+        
         print(f"\n処理を終了します。")
         print(f"撮影した画像は {session_dir} に保存されています。")
 
