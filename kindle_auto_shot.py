@@ -7,6 +7,7 @@ import numpy as np
 import json
 import sys
 import logging
+import subprocess
 
 # ===== ログ設定 =====
 def setup_logging():
@@ -104,7 +105,11 @@ class ConfigManager:
             "window_region": [1920, 37, 1512, 945],
             "auto_focus_kindle": True,
             "auto_move_mouse": True,
-            "page_turn_method": "keyboard"
+            "page_turn_method": "click",
+            "page_turn_click_x_ratio": 0.92,
+            "auto_detect_window_region": True,
+            "verify_frontmost": True,
+            "refocus_wait": 1.5
         }
     
     def load_config(self):
@@ -188,6 +193,17 @@ WINDOW_REGION = tuple(config_manager.get("window_region", [1920, 37, 1512, 945])
 AUTO_FOCUS_KINDLE = config_manager.get("auto_focus_kindle", True)
 AUTO_MOVE_MOUSE = config_manager.get("auto_move_mouse", True)
 PAGE_TURN_METHOD = config_manager.get("page_turn_method", "keyboard")
+# クリック方式でページ送りする際の X 座標（ウィンドウ幅に対する比率）
+PAGE_TURN_CLICK_X_RATIO = config_manager.get("page_turn_click_x_ratio", 0.92)
+# 実行時に Kindle ウィンドウ位置を実測して window_region を上書きするか
+AUTO_DETECT_WINDOW_REGION = config_manager.get("auto_detect_window_region", True)
+# 撮影のたびに Kindle が最前面かを検証し、外れていれば復帰させるか
+VERIFY_FRONTMOST = config_manager.get("verify_frontmost", True)
+# 再フォーカス後、画面が落ち着くまでの待機時間（秒）
+REFOCUS_WAIT = config_manager.get("refocus_wait", 1.5)
+# Kindle のアプリ名とプロセス名（Kindle 7.x はアプリ名とプロセス名が異なる）
+KINDLE_APP_NAME = "Amazon Kindle"
+KINDLE_PROCESS_NAME = "Kindle"
 # ===================
 
 def calculate_image_similarity(img1, img2):
@@ -520,7 +536,7 @@ def focus_kindle_window():
         # pygetwindowが失敗した場合、AppleScriptで試行
         import subprocess
         result = subprocess.run(['osascript', '-e', '''
-            tell application "Kindle"
+            tell application "Amazon Kindle"
                 activate
             end tell
         '''], capture_output=True, text=True)
@@ -577,7 +593,9 @@ def turn_page():
             # クリックでページ送り（Kindleウィンドウの右側をクリック）
             if WINDOW_REGION is not None:
                 x, y, width, height = WINDOW_REGION
-                click_x = x + width - 50  # 右端から50px内側
+                # 右端から 50px 付近は Kindle 7.x (com.amazon.Lassen) で
+                # クリックが無反応になる不感帯のため、幅の 92% 地点を叩く
+                click_x = x + int(width * PAGE_TURN_CLICK_X_RATIO)
                 click_y = y + height // 2  # 縦の中央
                 pyautogui.click(click_x, click_y)
                 print(f"  ページ送り: クリック ({click_x}, {click_y})")
@@ -590,15 +608,139 @@ def turn_page():
         print(f"  ページ送りエラー: {e}")
         return False
 
+def detect_kindle_window_region():
+    """
+    Kindle の本文ウィンドウ領域を AppleScript で実測する関数
+
+    Kindle は高さ 33px 程度のオーバーレイウィンドウも持つため、
+    front window ではなく「面積が最大のウィンドウ」を本文ウィンドウとみなす。
+
+    戻り値: (x, y, width, height) / 取得できなければ None
+    """
+    script = '''
+    tell application "System Events"
+        tell process "Kindle"
+            set out to ""
+            repeat with wn in windows
+                set p to position of wn
+                set s to size of wn
+                set out to out & (item 1 of p as string) & "," & (item 2 of p as string) & "," & ¬
+                                 (item 1 of s as string) & "," & (item 2 of s as string) & linefeed
+            end repeat
+            return out
+        end tell
+    end tell
+    '''
+    try:
+        result = subprocess.run(
+            ['osascript', '-e', script], capture_output=True, text=True, timeout=10
+        )
+        if result.returncode != 0:
+            logger.warning(f"ウィンドウ実測に失敗: {result.stderr.strip()}")
+            return None
+
+        candidates = []
+        for line in result.stdout.strip().splitlines():
+            parts = line.strip().split(',')
+            if len(parts) != 4:
+                continue
+            try:
+                x, y, w, h = (int(v) for v in parts)
+            except ValueError:
+                continue
+            # オーバーレイ（極端に低いウィンドウ）は除外
+            if w > 200 and h > 200:
+                candidates.append((w * h, (x, y, w, h)))
+
+        if not candidates:
+            logger.warning("Kindle の本文ウィンドウが見つかりませんでした")
+            return None
+
+        return max(candidates)[1]
+    except Exception as e:
+        logger.warning(f"ウィンドウ実測エラー: {e}")
+        return None
+
+
+def get_frontmost_process_name():
+    """
+    現在最前面にあるプロセス名を返す関数
+
+    戻り値: プロセス名 / 取得できなければ None
+    """
+    try:
+        result = subprocess.run(
+            ['osascript', '-e',
+             'tell application "System Events" to return name of first process whose frontmost is true'],
+            capture_output=True, text=True, timeout=5
+        )
+        if result.returncode != 0:
+            return None
+        return result.stdout.strip()
+    except Exception:
+        return None
+
+
+def ensure_kindle_frontmost(max_retry=3):
+    """
+    Kindle が最前面にあることを保証する関数
+
+    他アプリ（ターミナル等）が前面に出ると、Kindle ではなくそのアプリを
+    撮影・クリックしてしまうため、撮影の直前に毎回検証する。
+
+    戻り値: 最前面が Kindle なら True / 復帰できなければ False
+    """
+    if not VERIFY_FRONTMOST:
+        return True
+
+    for attempt in range(max_retry):
+        front = get_frontmost_process_name()
+        if front == KINDLE_PROCESS_NAME:
+            return True
+
+        logger.warning(
+            f"Kindle が最前面ではありません (最前面: {front})。再フォーカスします "
+            f"({attempt + 1}/{max_retry})"
+        )
+        print(f"  ⚠ 最前面が '{front}' です。Kindleに再フォーカスします...")
+        subprocess.run(
+            ['osascript', '-e', f'tell application "{KINDLE_APP_NAME}" to activate'],
+            capture_output=True, text=True
+        )
+        time.sleep(REFOCUS_WAIT)
+
+    front = get_frontmost_process_name()
+    if front == KINDLE_PROCESS_NAME:
+        return True
+
+    logger.error(f"Kindle を最前面に復帰できませんでした (最前面: {front})")
+    return False
+
+
 def get_target_region():
     """
     撮影対象の領域を取得する関数
     """
+    global WINDOW_REGION
+
+    # Kindle ウィンドウを実測する（ディスプレイ構成の変化に追従するため既定で有効）
+    if AUTO_DETECT_WINDOW_REGION and TARGET_WINDOW == "Kindle":
+        detected = detect_kindle_window_region()
+        if detected is not None:
+            if WINDOW_REGION is not None and tuple(WINDOW_REGION) != detected:
+                print(f"設定値 {tuple(WINDOW_REGION)} を実測値 {detected} で置き換えます")
+                logger.info(f"WINDOW_REGION を実測値で更新: {WINDOW_REGION} -> {detected}")
+            else:
+                print(f"Kindleウィンドウを実測しました: {detected}")
+            WINDOW_REGION = detected
+            return detected
+        print("警告: ウィンドウの実測に失敗しました。設定値にフォールバックします。")
+
     # 手動で座標が指定されている場合
     if WINDOW_REGION is not None:
         print(f"手動指定の領域を使用: {WINDOW_REGION}")
         return WINDOW_REGION
-    
+
     # 特定のウィンドウが指定されている場合
     if TARGET_WINDOW is not None:
         try:
@@ -724,9 +866,16 @@ def main():
             # ゼロ埋めしたファイルパスを生成（imagesフォルダに保存）
             file_path = os.path.join(images_dir, f"page_{i:04d}.png")
 
+            # 撮影前に Kindle が最前面であることを保証する
+            # （他アプリが前面に出ると、そのアプリを撮影してしまうため）
+            if not ensure_kindle_frontmost():
+                print("\n【中断】Kindleを最前面に復帰できないため処理を終了します。")
+                logger.error(f"ページ {i} でフォーカス復帰に失敗、撮影を中断")
+                break
+
             # スクリーンショット撮影
             screenshot = pyautogui.screenshot(region=kindle_region)
-            
+
             # 画像品質向上を適用
             if AUTO_ENHANCE_IMAGES:
                 screenshot = enhance_image(screenshot, ENHANCEMENT_LEVEL)

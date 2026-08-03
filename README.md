@@ -201,8 +201,30 @@ WINDOW_REGION = [1920, 37, 1512, 945]   # 手動で座標指定する場合 [x, 
 # 自動化設定
 AUTO_FOCUS_KINDLE = True  # Kindleアプリを自動で最前面に移動
 AUTO_MOVE_MOUSE = True  # マウスカーソルをKindleウィンドウに移動
-PAGE_TURN_METHOD = "keyboard"  # "keyboard"=右矢印キー, "click"=クリック
+PAGE_TURN_METHOD = "click"  # "click"=クリック, "keyboard"=右矢印キー
+PAGE_TURN_CLICK_X_RATIO = 0.92  # クリック方式のX座標（ウィンドウ幅に対する比率）
+AUTO_DETECT_WINDOW_REGION = True  # 実行時にKindleウィンドウ位置を実測して上書き
+VERIFY_FRONTMOST = True  # 撮影のたびにKindleが最前面かを検証し、外れていれば復帰
+REFOCUS_WAIT = 1.5  # 再フォーカス後の待機時間（秒）
 ```
+
+### ウィンドウ位置の自動実測
+
+`AUTO_DETECT_WINDOW_REGION`（既定 `true`）が有効な場合、実行時に Kindle ウィンドウの位置とサイズを AppleScript で実測し、`WINDOW_REGION` の設定値を上書きします。**外部ディスプレイの接続・切断やウィンドウ移動があっても設定を書き換える必要がありません。**
+
+Kindle は本文ウィンドウの他に高さ 33px 程度のオーバーレイウィンドウを持つため、`front window` ではなく**面積が最大のウィンドウ**を本文ウィンドウとして採用しています。
+
+### フォーカス保護
+
+撮影中に他のアプリ（ターミナル、Finder など）が前面に出ると、Kindle ではなくそのアプリを撮影してしまい、ページ送りのクリックも別アプリに吸われます。実際にこれで撮影済み画像の末尾が汚染される事故が起きました。
+
+`VERIFY_FRONTMOST`（既定 `true`）が有効な場合、**1 ページ撮影するごとに最前面プロセスを検証**し、Kindle でなければ再フォーカスします。3 回試みても復帰できない場合は、汚れた画像を増やさないためにその時点で撮影を中断します。
+
+### Kindle for Mac 7.x（com.amazon.Lassen）での注意
+
+Amazon が作り直した新しい Kindle アプリ（アプリ名「Amazon Kindle」、bundle ID `com.amazon.Lassen`）では、**キーボードでのページ送りが機能しません**。クリックでフォーカスを当てた直後の 1 回だけ右矢印が通り、以降は無反応になります。そのため `PAGE_TURN_METHOD` の既定値を `"click"` にしています。
+
+またクリック方式でも、**ウィンドウ右端から約 50px の位置は無反応の不感帯**です。旧実装はこの座標（`width - 50`）を叩いていたため 1 ページも進みませんでした。現在は `PAGE_TURN_CLICK_X_RATIO`（既定 0.92 = 幅の 92% 地点）で指定します。
 
 ### 設定のカスタマイズ例
 
@@ -241,9 +263,17 @@ PAGE_TURN_METHOD = "keyboard"  # "keyboard"=右矢印キー, "click"=クリッ�
    - デュアルディスプレイの場合は`TARGET_DISPLAY`を調整
 
 2. **ページが正しくめくられない**
+   - `PAGE_TURN_METHOD`を"click"に設定（Kindle 7.x ではキーボードは機能しない）
+   - `PAGE_TURN_CLICK_X_RATIO`を調整（0.92 が既定。右端すぎると不感帯に当たる）
+   - `WINDOW_REGION`が実際のウィンドウ位置と一致しているか確認（**最頻出の原因**）
    - `INTERVAL`の値を大きくする（例：2.0秒）
-   - Kindleアプリのフォーカスを確認
-   - `PAGE_TURN_METHOD`を"keyboard"に設定
+
+   ウィンドウの実座標は次のコマンドで確認できます:
+
+   ```bash
+   osascript -e 'tell application "System Events" to tell process "Kindle" to \
+     return (get position of front window) & (get size of front window)'
+   ```
 
 3. **同じページが繰り返し撮影される**
    - `DUPLICATE_THRESHOLD`を0.95に下げる
